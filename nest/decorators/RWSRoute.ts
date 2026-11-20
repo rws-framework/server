@@ -11,6 +11,7 @@ export const appliedRWSControllers = new Set<any>();
 export interface IRouteParams {
     public?: boolean;
     responseType?: string;
+    statusCodeIgnore?: boolean;
     mimeType?: string;
     fileDisplay?: 'download' | 'inline';
 };

@@ -6,6 +6,7 @@ import { RouterService } from '../services/RouterService';
 import RWSError from '../errors/_error';
 import path from 'path';
 import { AntiFloodService } from '../services/AntiFloodService';
+import { IRouteParams } from '../../nest/decorators/RWSRoute';
 
 @Injectable()
 export class RWSRouteInterceptor implements NestInterceptor {
@@ -60,7 +61,7 @@ export class RWSRouteInterceptor implements NestInterceptor {
         return annotations[methodName]?.metadata || null;
     }
 
-    private processRWSResponse(res: any, data: any, routeParams: any, req: any): any {
+    private processRWSResponse(res: any, data: any, routeParams: { params: IRouteParams }, req: any): any {
         // ✅ CRITICAL: If headers are already sent, don't try to modify response
         // This happens when controllers handle streaming and write headers directly
         if (res.headersSent) {
@@ -84,6 +85,9 @@ export class RWSRouteInterceptor implements NestInterceptor {
         
         // For JSON responses or no specific type, return original data
         if (responseType === 'json' || !responseType) {
+            if(routeParams.params?.statusCodeIgnore){
+                return data;
+            }
             return { statusCode: status, ...data };
         }
 
