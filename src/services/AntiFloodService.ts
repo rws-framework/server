@@ -87,51 +87,29 @@ export class AntiFloodService implements OnModuleInit {
             }
         }
 
-        this.log('debug', `[AntiFlood] INIT ignorePaths: ${this.stringify(this.ignorePaths)}`);
-        this.log('debug', `[AntiFlood] INIT ignoreIPs: ${this.stringify(this.ignoreIPs)}`);
-        this.log('debug', `[AntiFlood] INIT suspiciousAgents: ${this.stringify(this.suspiciousAgents)}`);
-        this.log('debug', `[AntiFlood] INIT thresholds: ${this.stringify({
-            maxRequestsPerWindow: this.maxRequestsPerWindow,
-            max404RequestsPerWindow: this.max404RequestsPerWindow,
-            maxServeRequestsPerWindow: this.maxServeRequestsPerWindow,
-            maxProbes: this.maxProbes,
-            blockMinutesMs: this.blockMinutes,
-            maxStrikes: this.maxStrikes,
-            windowMs: this.windowS
-        })}`);
     }
 
-    private stringify(obj: any): string {
-        return JSON.stringify(obj, null, 2);
-
-    }
-
-    private log(level: 'debug' | 'warn' | 'error', message: string): void {
+    private log(message: string): void {
         if (!this.logsEnabled) {
             return;
         }
-        this.logger[level](message);
+        this.logger.error(message);
     }
 
     async shouldBlock(req: Request, type: 'route' | '404' | 'serve'): Promise<boolean> {
         if (this.config.get('features')?.antiflood?.enabled !== true) {
-            this.log('debug', `[AntiFlood] DISABLED via config, skipping check for ${req.path}`);
             return false;
         }
 
         for (const ignoredPath of this.ignorePaths) {
             if ((req.path || '/').includes(ignoredPath)) {
-                // this.log('warn', `[AntiFlood] SKIPPED - path "${req.path}" matched ignorePath "${ignoredPath}"`);
                 return false;
             }
         }        
 
         const ip = this.getIp(req);
-        
-        this.log('debug', `[AntiFlood] CHECKING ip=${ip} path=${req.path} method=${req.method}`);
 
         if (this.ignoreIPs.includes(ip)) {
-            this.log('warn', `[AntiFlood] SKIPPED - ip ${ip} is in ignoreIPs`);
             return false;
         }
 
@@ -141,22 +119,21 @@ export class AntiFloodService implements OnModuleInit {
         try {
             existingBan = await AntifloodBans.findOneBy({ conditions: { ip } });
         } catch (err) {
-            this.log('error', `[AntiFlood] AntifloodBans.find(${ip}) THREW - failing open (not blocking) for this request. Error: ${err instanceof Error ? err.message : String(err)}`);
+            this.log(`[AntiFlood] AntifloodBans.find(${ip}) THREW - failing open (not blocking) for this request. Error: ${err instanceof Error ? err.message : String(err)}`);
         }
 
         const now = Date.now();
 
         if (existingBan) {
             const ban = Array.isArray(existingBan) ? existingBan[0] : existingBan;
-            this.log('debug', `[AntiFlood] existing ban record for ${ip}, strikes=${ban.strikes}, bannedUntil=${ban.bannedUntil}`);
-            
+
             if (ban.strikes >= this.maxStrikes) {
-                this.log('error', `[AntiFlood] BLOCKED - ip ${ip} has maxStrikes from persisted ban`);
+                this.log(`[AntiFlood] BLOCKED - ip ${ip} has maxStrikes from persisted ban`);
                 return true;
             }
 
             if (ban.bannedUntil && new Date(ban.bannedUntil).getTime() > now) {
-                this.log('error', `[AntiFlood] BLOCKED - ip ${ip} under DB ban until ${new Date(ban.bannedUntil).toISOString()}`);
+                this.log(`[AntiFlood] BLOCKED - ip ${ip} under DB ban until ${new Date(ban.bannedUntil).toISOString()}`);
                 return true;
             }
         }
@@ -189,28 +166,26 @@ export class AntiFloodService implements OnModuleInit {
             record.probes += 1;
         }
 
-        this.log('debug', `[AntiFlood] COUNTS ip=${ip} type=${type} totalReq=${record.requests.length}/${this.maxRequestsPerWindow} routeReq=${routeHits.length} probes=${record.probes}/${this.maxProbes} clientMapSize=${this.clients.size}`);
-
         if (type === '404' && routeHits.length >= this.max404RequestsPerWindow) {
-            this.log('error', `[AntiFlood] BLOCKING - ip ${ip} exceeded max404RequestsPerWindow`);
+            this.log(`[AntiFlood] BLOCKING - ip ${ip} exceeded max404RequestsPerWindow`);
             await this.blockClient(req, record, now);
             return true;
         }
 
         if (type === 'serve' && routeHits.length >= this.maxServeRequestsPerWindow) {
-            this.log('error', `[AntiFlood] BLOCKING - ip ${ip} exceeded maxServeRequestsPerWindow`);
+            this.log(`[AntiFlood] BLOCKING - ip ${ip} exceeded maxServeRequestsPerWindow`);
             await this.blockClient(req, record, now);
             return true;
         }
 
         if (record.probes >= this.maxProbes) {
-            this.log('error', `[AntiFlood] BLOCKING - ip ${ip} exceeded maxProbes`);
+            this.log(`[AntiFlood] BLOCKING - ip ${ip} exceeded maxProbes`);
             await this.blockClient(req, record, now);
             return true;
         }
 
         if (record.requests.length >= this.maxRequestsPerWindow) {
-            this.log('error', `[AntiFlood] BLOCKING - ip ${ip} exceeded maxRequestsPerWindow`);
+            this.log(`[AntiFlood] BLOCKING - ip ${ip} exceeded maxRequestsPerWindow`);
             await this.blockClient(req, record, now);
             return true;
         }
@@ -226,21 +201,15 @@ export class AntiFloodService implements OnModuleInit {
     rollbackCachedRequest(req: Request): void {
         const entry = this.requestTimestamps.get(req);
         if (!entry) {
-            this.log('debug', `[AntiFlood] ROLLBACK skipped - no cached request metadata for ${req.path}`);
             return;
         }
 
         const ip = this.getIp(req);
-        this.log('debug', `[AntiFlood] ROLLBACK starting for ip=${ip} path=${req.path} type=${entry.type} probe=${entry.probe} ts=${entry.now}`);
-
         const record = this.clients.get(ip);
         if (record) {
             const requestIdx = record.requests.lastIndexOf(entry.now);
             if (requestIdx !== -1) {
                 record.requests.splice(requestIdx, 1);
-                this.log('debug', `[AntiFlood] ROLLBACK removed request timestamp for ip=${ip} totalReq=${record.requests.length}`);
-            } else {
-                this.log('warn', `[AntiFlood] ROLLBACK request timestamp not found for ip=${ip} ts=${entry.now}`);
             }
 
             const routeKey = entry.type === 'route' ? (req.path || '/') : `__${entry.type}__`;
@@ -249,28 +218,18 @@ export class AntiFloodService implements OnModuleInit {
                 const routeIdx = routeHits.lastIndexOf(entry.now);
                 if (routeIdx !== -1) {
                     routeHits.splice(routeIdx, 1);
-                    this.log('debug', `[AntiFlood] ROLLBACK removed route hit for ip=${ip} route=${routeKey} routeReq=${routeHits.length}`);
-                } else {
-                    this.log('warn', `[AntiFlood] ROLLBACK route hit not found for ip=${ip} route=${routeKey} ts=${entry.now}`);
                 }
                 if (routeHits.length === 0) {
                     record.routes.delete(routeKey);
-                    this.log('debug', `[AntiFlood] ROLLBACK deleted empty route key for ip=${ip} route=${routeKey}`);
                 }
-            } else {
-                this.log('warn', `[AntiFlood] ROLLBACK route key not found for ip=${ip} route=${routeKey}`);
             }
 
             if (entry.probe) {
                 record.probes = Math.max(0, record.probes - 1);
-                this.log('debug', `[AntiFlood] ROLLBACK decremented probe counter for ip=${ip} probes=${record.probes}`);
             }
-        } else {
-            this.log('warn', `[AntiFlood] ROLLBACK no client record found for ip=${ip}`);
         }
 
         this.requestTimestamps.delete(req);
-        this.log('debug', `[AntiFlood] ROLLBACK completed for ip=${ip} path=${req.path}`);
     }
 
     private async blockClient(req: Request, record: IAntiFloodClientRecord, now: number): Promise<void> {
@@ -280,24 +239,21 @@ export class AntiFloodService implements OnModuleInit {
         try {
             const ban = await AntifloodBans.recordStrike(req);
             const ip = this.getIp(req);
-            this.log('warn', `[AntiFlood] recordStrike(${ip}) resolved: ${ban.ip}`);
-            this.log('warn', `Blocking client IP: ${ip}. Current strikes: ${ban.strikes}`);
-            
+
             if (ban.strikes < this.maxStrikes) {
                 record.blockedUntil = blockedUntilDate;
             } else {
                 record.permaBan = true;
-                this.log('error', `Client IP: ${ip} has been permanently banned.`);
+                this.log(`Client IP: ${ip} has been permanently banned.`);
             }
         } catch (err) {
-            this.log('error', `[AntiFlood] AntifloodBans.recordStrike(${this.getIp(req)}) THREW - in-memory temp block still applied (bannedUntil set), but persisted strike count was NOT recorded. Error: ${err instanceof Error ? err.message : String(err)}`);
+            this.log(`[AntiFlood] AntifloodBans.recordStrike(${this.getIp(req)}) THREW - in-memory temp block still applied (bannedUntil set), but persisted strike count was NOT recorded. Error: ${err instanceof Error ? err.message : String(err)}`);
         }
     }
 
     private getRecord(ip: string): IAntiFloodClientRecord {
         let record = this.clients.get(ip);
         if (!record) {
-            this.log('debug', `[AntiFlood] NEW client record created for ip=${ip}`);
             record = {
                 requests: [],
                 routes: new Map(),
@@ -311,11 +267,7 @@ export class AntiFloodService implements OnModuleInit {
     }
 
     private cleanOld(record: IAntiFloodClientRecord, now: number): void {
-        const beforeCount = record.requests.length;
         record.requests = record.requests.filter(t => now - t <= this.windowS);
-        if (beforeCount !== record.requests.length) {
-            this.log('debug', `[AntiFlood] cleanOld trimmed requests ${beforeCount} -> ${record.requests.length}`);
-        }
 
         // Clean old route-specific records
         for (const [route, hits] of record.routes.entries()) {
@@ -331,11 +283,8 @@ export class AntiFloodService implements OnModuleInit {
     private getIp(req: Request): string {
         const forwarded = req.headers['x-forwarded-for'];
         if (typeof forwarded === 'string') {
-            const ip = forwarded.split(',')[0].trim();
-            this.log('debug', `[AntiFlood] getIp using x-forwarded-for header: "${forwarded}" -> ${ip}`);
-            return ip;
+            return forwarded.split(',')[0].trim();
         }
-        this.log('debug', `[AntiFlood] getIp using req.ip: ${req.ip}`);
         return req.ip || 'unknown';
     }
 
@@ -351,7 +300,6 @@ export class AntiFloodService implements OnModuleInit {
 
         for (const agent of this.suspiciousAgents) {
             if (ua.includes(agent)) {
-                this.log('warn', `[AntiFlood] PROBE detected via suspicious agent "${agent}" ua="${ua}"`);
                 return true;
             }
         }

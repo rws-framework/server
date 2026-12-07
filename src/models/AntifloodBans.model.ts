@@ -30,6 +30,14 @@ class AntifloodBans extends RWSModel<AntifloodBans> implements IAntifloodBansMod
     @TrackType(Date, { required: true })
     created_at: Date;  
     
+    private static getIp(req: Request): string {
+        const forwarded = req.headers['x-forwarded-for'];
+        if (typeof forwarded === 'string') {
+            return forwarded.split(',')[0].trim();
+        }
+        return req.ip || 'unknown';
+    }
+
     static async buildFromRequestData(req: Request): Promise<AntifloodBans> {
         const requestData: IRequestData = {
             headers: req.headers,
@@ -37,7 +45,7 @@ class AntifloodBans extends RWSModel<AntifloodBans> implements IAntifloodBansMod
         };
 
         const antifloodBan = new AntifloodBans();
-        antifloodBan.ip = req.ip;
+        antifloodBan.ip = AntifloodBans.getIp(req);
         antifloodBan.agent = req.headers['user-agent'] || '';
         antifloodBan.requestData = requestData;
         antifloodBan.strikes = 1;
@@ -45,30 +53,42 @@ class AntifloodBans extends RWSModel<AntifloodBans> implements IAntifloodBansMod
         antifloodBan.bannedUntil = new Date(Date.now() + (15 * 60 * 1000));
         antifloodBan.created_at = new Date();
 
-        console.log(`[AntifloodBans] buildFromRequestData: created new antiflood ban for IP ${antifloodBan.ip}`);
-
         await antifloodBan.save();
 
         return antifloodBan;
     }
 
     static async recordStrike(req: Request): Promise<AntifloodBans> {
-        const existing = await AntifloodBans.findOneBy({ conditions: { ip: req.ip } });
-        const ban = Array.isArray(existing) ? existing[0] : existing;
+        const ip = AntifloodBans.getIp(req);
+        const existing = await AntifloodBans.findOneBy({ conditions: { ip } });
+        let ban = Array.isArray(existing) ? existing[0] : existing;
 
-        if (ban) {
-            ban.url = req.originalUrl;
-            ban.strikes += 1;
-            if (ban.strikes < 3) {
-                ban.bannedUntil = new Date(Date.now() + (15 * 60 * 1000));
-            } else {
-                ban.permaBan = true;
+        if (!ban) {
+            try {
+                return await AntifloodBans.buildFromRequestData(req);
+            } catch (err) {
+                // A concurrent request may have inserted a record for this IP
+                // between the lookup and the create (unique constraint on `ip`)
+                // - re-fetch it and record the strike on the existing record.
+                const raced = await AntifloodBans.findOneBy({ conditions: { ip } });
+                ban = Array.isArray(raced) ? raced[0] : raced;
+
+                if (!ban) {
+                    throw err;
+                }
             }
-            await ban.save();
-            return ban;
         }
 
-        return AntifloodBans.buildFromRequestData(req);
+        ban.url = req.originalUrl;
+        ban.strikes += 1;
+        if (ban.strikes < 3) {
+            ban.bannedUntil = new Date(Date.now() + (15 * 60 * 1000));
+        } else {
+            ban.permaBan = true;
+        }
+        await ban.save();
+
+        return ban;
     }
 }
 
