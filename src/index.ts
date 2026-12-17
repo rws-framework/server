@@ -19,7 +19,7 @@ import { TraversalService } from './services/TraversalService';
 import { UtilsService }  from './services/UtilsService';
 import { RWSAutoApiController } from './controller/_autoApi';
 import { RWSResource, IRWSResourceMeta, IRWSResourceOpts } from './decorators/resource';
-import IAppConfig from './types/IAppConfig';
+import IAppConfig, { AuthRequest } from './types/IAppConfig';
 import IDbUser from './types/IDbUser';
 
 import { RWSFillService } from './services/RWSFillService';
@@ -77,5 +77,6 @@ export {
     InjectServices,
     CLIModule, RWSCliBootstrap,  
     AntifloodBans,
-    IgnoreAntiflood      
+    IgnoreAntiflood,
+    AuthRequest      
 };

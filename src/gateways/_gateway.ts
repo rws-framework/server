@@ -114,6 +114,7 @@ export abstract class RWSGateway implements ITheGateway {
 
         const request: AuthRequest = {
             headers: socket.handshake.headers,
+            isWS: true,
             sourceDomain: ((socket.handshake?.headers?.origin || socket.handshake?.headers?.host || '') as string)
         };
 

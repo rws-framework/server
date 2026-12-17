@@ -8,6 +8,8 @@ import { IncomingHttpHeaders } from 'http';
 export interface AuthRequest {
     headers: IncomingHttpHeaders,
     sourceDomain: string,
+    callUrl?: string,
+    isWS: boolean,    
     user?: RWSModel<any> | null
 }
 

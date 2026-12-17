@@ -46,7 +46,9 @@ export class AuthGuard implements CanActivate {
     try {
       const authRequest: AuthRequest = {
         headers: request.headers,
-        sourceDomain: ((request?.headers?.origin || request?.headers?.host || '') as string)
+        isWS: false,
+        sourceDomain: ((request?.headers?.origin || request?.headers?.host || '') as string),
+        callUrl: request.url
       }
       const user = await this.authService.authenticateFromCredentials(authRequest, token, type, customName);
 
