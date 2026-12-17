@@ -9,6 +9,8 @@ import IDbUser from '../types/IDbUser';
 import { OpModelType, RWSModel } from '@rws-framework/db';
 import { ConsoleService } from './ConsoleService';
 import { RWSConfigService } from './RWSConfigService';
+import { Request } from 'express';
+import { AuthRequest } from '../types/IAppConfig';
 
 export type AuthResponse<T> = {
   success: boolean,
@@ -118,7 +120,7 @@ class AuthService {
   }
 
   // Authenticate from a raw token + type (for WebSocket handshake auth)
-  async authenticateFromCredentials(token: string, type: 'Bearer' | 'ApiKey' | 'Custom', customName?: string): Promise<RWSModel<any> | null> {
+  async authenticateFromCredentials(request: AuthRequest, token: string, type: 'Bearer' | 'ApiKey' | 'Custom', customName?: string): Promise<RWSModel<any> | null> {
     const features = this.configService.get('features');
 
     if (!features?.auth) {
@@ -136,7 +138,7 @@ class AuthService {
         throw new Error('App needs "features.token_auth_callback" defined');
       }
 
-      return await features.auth.token_auth_callback({ user: null } as any, decoded);
+      return await features.auth.token_auth_callback(request, decoded);
     }
 
     if (type === 'ApiKey') {
@@ -144,7 +146,7 @@ class AuthService {
         throw new Error('App needs "features.apikey_auth_callback" defined');
       }
 
-      return await features.auth.apikey_auth_callback({ user: null } as any, token);
+      return await features.auth.apikey_auth_callback(request, token);
     }
 
     if(type === 'Custom'){
@@ -160,7 +162,7 @@ class AuthService {
         throw new Error(`App needs "features.custom_auth_callback['${customName}']" defined`);
       }
 
-      return await features.auth.custom_auth_callback[customName]({ user: null } as any, token);
+      return await features.auth.custom_auth_callback[customName](request, token);
     }
 
     return null;

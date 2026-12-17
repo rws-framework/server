@@ -15,7 +15,7 @@ import { BlackLogger, Injectable } from '../../nest';
 import { UtilsService, ConsoleService, AuthService } from '../index';
 import { ConfigService } from '@nestjs/config';
 import { RWSWebsocketRoutingService } from '../services/RWSWebsocketRoutingService';
-import IAppConfig from '../types/IAppConfig';
+import IAppConfig, { AuthRequest } from '../types/IAppConfig';
 
 interface JSONMessage<T = unknown> {
     method: string;
@@ -112,8 +112,13 @@ export abstract class RWSGateway implements ITheGateway {
             return false;
         }
 
+        const request: AuthRequest = {
+            headers: socket.handshake.headers,
+            sourceDomain: ((socket.handshake?.headers?.origin || socket.handshake?.headers?.host || '') as string)
+        };
+
         try {
-            const user = await this.authService.authenticateFromCredentials(token, type, customName);
+            const user = await this.authService.authenticateFromCredentials(request, token, type, customName);
 
             if (!user) {
                 socket.emit('error', { message: 'Unauthorized: invalid credentials' });

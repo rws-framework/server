@@ -2,6 +2,14 @@
 import { IRWSResource } from './IRWSResource';
 import { IPrefixedHTTProutes } from '../routing/routes';
 import {IDbConfigParams, OpModelType, RWSModel} from '@rws-framework/db'
+import { Request } from 'express';
+import { IncomingHttpHeaders } from 'http';
+
+export interface AuthRequest {
+    headers: IncomingHttpHeaders,
+    sourceDomain: string,
+    user?: RWSModel<any> | null
+}
 
 export default interface IAppConfig {  
     devMode?: boolean     
@@ -63,9 +71,9 @@ export default interface IAppConfig {
             auth_pub_key?: string,
             auth_alghoritm?: 'RS256' | null,
             auth_passphrase?: string,
-            token_auth_callback?: (request: { user: RWSModel<any>},decoded: unknown) => Promise<RWSModel<any> | null>,
-            apikey_auth_callback?: (request: { user: RWSModel<any>}, apiKey: string) => Promise<RWSModel<any> | null>,
-            custom_auth_callback?: Record<string, (request: { user: RWSModel<any>}, customToken: string) => Promise<RWSModel<any> | null>>
+            token_auth_callback?: (request: AuthRequest, decoded: unknown) => Promise<RWSModel<any> | null>,
+            apikey_auth_callback?: (request: AuthRequest, apiKey: string) => Promise<RWSModel<any> | null>,
+            custom_auth_callback?: Record<string, (request: AuthRequest, customToken: string) => Promise<RWSModel<any> | null>>
         },        
     } 
 }

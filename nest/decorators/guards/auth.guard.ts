@@ -1,10 +1,11 @@
 import { Injectable, CanActivate, ExecutionContext, UnauthorizedException, applyDecorators, UseGuards, createParamDecorator, Inject } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { IS_PUBLIC_KEY } from './public.decorator';
-import IAppConfig from '../../../src/types/IAppConfig';
+import IAppConfig, { AuthRequest } from '../../../src/types/IAppConfig';
 import { RWSConfigService } from '../../../src/services/RWSConfigService';
 import { AuthService } from '../../../src/services/AuthService';
-import { OpModelType } from '@rws-framework/db';
+import { OpModelType, RWSModel } from '@rws-framework/db';
+import { Request } from 'express';
 
 export const RWS_PROTECTED_KEY = 'rws_protected';
 
@@ -30,27 +31,31 @@ export class AuthGuard implements CanActivate {
       context.getClass(),
     ]);    
 
-    const request = context.switchToHttp().getRequest();
+    const request = context.switchToHttp().getRequest<Request>();
 
     if (isPublic || isRWSProtected === false || !this.rwsConfigFeatures?.auth) {
       return true;
     }
 
-    const {token, type} = this.extractTokenFromHeader(request);
+    const {token, type, customName} = this.extractTokenFromHeader(request);
 
     if (!token) {
       throw new UnauthorizedException();
     }
 
     try {
-      const user = await this.authService.authenticateFromCredentials(token, type);
+      const authRequest: AuthRequest = {
+        headers: request.headers,
+        sourceDomain: ((request?.headers?.origin || request?.headers?.host || '') as string)
+      }
+      const user = await this.authService.authenticateFromCredentials(authRequest, token, type, customName);
 
       if (!user) {
         throw new UnauthorizedException();
       }
 
       // Add user to request object
-      request.user = user;
+      (request as Request & {user: RWSModel<any>}).user = user;
 
       return true;
     } catch (error) {
@@ -59,8 +64,13 @@ export class AuthGuard implements CanActivate {
     }
   }
 
-  private extractTokenFromHeader(request: any): { token: string | undefined, type: 'Bearer' | 'ApiKey' | undefined } {
-    const apiKey = request.headers['x-api-key'];
+  private extractTokenFromHeader(request: Request): { token: string | undefined, type: 'Bearer' | 'ApiKey' | 'Custom' | undefined, customName?: string } {
+    if (request.headers['x-custom-token'] && request.headers['x-custom-name']) {
+            return { token: request.headers['x-custom-token'] as string, type: 'Custom', customName: request.headers['x-custom-name'] as string };
+    }
+
+    const apiKey = request.headers['x-api-key'] as string;
+
     if (apiKey) {
       return { token: apiKey, type: 'ApiKey' };
     }
